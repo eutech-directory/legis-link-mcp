@@ -147,7 +147,7 @@ def _notify_sale(email, api_key, product, sale_id):
         _hx.post(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage",
             json={"chat_id":TELEGRAM_CHAT_ID,"text":f"NEW PRO SALE\nEmail: {email}\nKey: {api_key}\nProduct: {product}\nSale: {sale_id}"},timeout=10)
     except Exception: pass
-VERSION           = "3.37.0"
+VERSION           = "3.38.0"
 # LL-19: verified US data for IL, PA, OH, GA, NC, WA
 # LL-17: Legis-Link support email is info@legis-link.com
 # ── Page content (embedded — no filesystem dependency) ────────────────────
@@ -357,7 +357,8 @@ def _ll_fix_pages(html: str) -> str:
                         '<a href="https://rickyfarmer.gumroad.com/l/Legis-LinkPro">Pro</a> &bull; '
                         '<a href="/tools">Free calculators</a> &bull; '   # LL-43
                         '<a href="/privacy">Privacy</a> &bull; <a href="/terms">Terms</a> &bull; '
-                        '<a href="/corrections#report">Report a mistake</a></p>')   # LL-45
+                        '<a href="/corrections#report">Report a mistake</a> &bull; '   # LL-45
+                        '<a href="/llms.txt">For AI assistants</a></p>')   # LL-49
     _ll_settings_refresh()
     _bn = _ll_banner_html()
     if _bn:
@@ -4019,7 +4020,97 @@ def _ll_canonical(app):
 
 async def _ll_robots(request):
     from starlette.responses import PlainTextResponse as _P
-    return _P("User-agent: *\nAllow: /\nDisallow: /admin\nSitemap: " + PUBLIC_URL + "/sitemap.xml\n")   # LL-44
+    return _P("User-agent: *\nAllow: /\nDisallow: /admin\nSitemap: " + PUBLIC_URL + "/sitemap.xml\n"   # LL-44
+              "# For AI assistants: " + PUBLIC_URL + "/llms.txt\n")   # LL-49
+
+
+# LL-49: files for AI agents - /llms.txt and the Agentic Resource Discovery catalog (/.well-known/ard.json).
+# Both are built from SERVER_CARD and the live limits, so they always match the server card and the tools.
+_LL_FREE_TOOLS = ("check_compliance", "get_code_reference", "list_supported_regions")
+
+
+def _ll_first_sentence(text):
+    text = " ".join((text or "").split())
+    cut = text.find(". ")
+    return text if cut < 0 else text[:cut + 1]
+
+
+def _ll_llms_text():
+    free, pro = f"{FREE_DAILY_LIMIT:,}", f"{PRO_DAILY_LIMIT:,}"
+    lines = [
+        "# Legis-Link",
+        "",
+        "> Construction compliance answers for 10 trades in Australia, the UK, the US, Canada and the EU, "
+        "for people and for AI assistants (MCP server). Answers name the standard and clause they rely on. "
+        "They are drafts to check, not certification: confirm with a qualified person or the local authority "
+        "before relying on them.",
+        "",
+        "## Connect an AI assistant",
+        "",
+        f"- MCP server (streamable HTTP): {PUBLIC_URL}/mcp",
+        f"- Older clients (SSE): {PUBLIC_URL}/sse",
+        f"- [MCP server card]({PUBLIC_URL}/.well-known/mcp/server-card.json)",
+        f"- [Setup guide for Claude, Cursor and other clients]({PUBLIC_URL}/connect)",
+        "",
+        "## Plans",
+        "",
+        f"- Free: {free} questions a day, 3 tools, no key or sign-in.",
+        f"- Pro: $199 a year, {pro} questions a day, all 8 tools "
+        "([buy Pro](https://rickyfarmer.gumroad.com/l/Legis-LinkPro)). Send the key as an X-API-Key header, "
+        "as Authorization: Bearer, or as ?key= on the MCP address.",
+        "",
+        "## Tools",
+        "",
+    ]
+    for t in SERVER_CARD.get("tools", []):
+        tier = "free" if t.get("name") in _LL_FREE_TOOLS else "Pro"
+        lines.append(f"- `{t.get('name')}` ({tier}): {_ll_first_sentence(t.get('description'))}")
+    lines += [
+        "",
+        "## Trades and regions",
+        "",
+        "- Trades: " + ", ".join(VALID_TRADES) + ".",
+        "- Regions: Australia, United Kingdom, United States, Canada and EU countries. Give the state, province "
+        "or country where the work is done; the answer depends on it.",
+        "",
+        "## Other pages",
+        "",
+        f"- [Field app]({PUBLIC_URL}/app)",
+        f"- [Daily toolbox talks]({PUBLIC_URL}/toolbox)",
+        f"- [Free calculators]({PUBLIC_URL}/tools)",
+        f"- [Corrections and how to report a mistake]({PUBLIC_URL}/corrections)",
+        f"- [Privacy]({PUBLIC_URL}/privacy) and [terms]({PUBLIC_URL}/terms)",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+async def _ll_llms_route(request):
+    from starlette.responses import PlainTextResponse as _P
+    return _P(_ll_llms_text(), media_type="text/markdown; charset=utf-8")
+
+
+def _ll_ard_catalog():
+    host = PUBLIC_URL.split("://", 1)[-1].split("/", 1)[0]
+    return {"entries": [{
+        "identifier": f"urn:air:{host}:server:legis-link",
+        "displayName": "Legis-Link",
+        "type": "application/mcp-server-card+json",
+        "url": f"{PUBLIC_URL}/.well-known/mcp/server-card.json",
+        "description": "Construction compliance answers with code references for 10 trades in Australia, the UK, "
+                       "the US, Canada and the EU. Free tier without a key; Pro key for all 8 tools.",
+        "representativeQueries": [
+            "Is 2.5mm2 TPS cable compliant for a 20A circuit in a wall cavity in NSW?",
+            "Which licence does a gas fitter need in Ontario?",
+            "What inspections are required before covering plumbing in England?",
+            "Generate a safety checklist for roof work in Texas",
+        ],
+    }]}
+
+
+async def _ll_ard_route(request):
+    from starlette.responses import JSONResponse as _J
+    return _J(_ll_ard_catalog())
 
 
 # LL-15: proof for the official MCP Registry that we own legis-link.com (public key only, set in Railway)
@@ -6756,6 +6847,9 @@ def run_http():
             if not html:
                 html = "<html><body><h1>Connect</h1></body></html>"
             html = html.encode("utf-8", errors="replace").decode("utf-8")
+            html = html.replace("Contact us to get a Pro key.",   # LL-49
+                                '<a href="https://rickyfarmer.gumroad.com/l/Legis-LinkPro">Buy Pro</a>; '
+                                'your key is emailed to you. Details for AI assistants: <a href="/llms.txt">llms.txt</a>.')
             return HTMLResponse(_ll_fix_pages(html))   # LL-46: real limits on the connect page too
 
 
@@ -7055,6 +7149,9 @@ def run_http():
             Route("/api/query",     _ll_keepalive(handle_api_query), methods=["POST"]),
             Route("/.well-known/mcp/server-card.json", handle_server_card),
             Route("/.well-known/mcp-registry-auth", _ll_registry_auth),
+            Route("/llms.txt", _ll_llms_route),                          # LL-49
+            Route("/.well-known/ard.json", _ll_ard_route),               # LL-49
+            Route("/.well-known/ai-catalog.json", _ll_ard_route),        # LL-49 (older name)
             Mount("/messages/", app=sse.handle_post_message),
             Route("/mcp", endpoint=_LLMCP(), methods=["GET", "POST", "DELETE"]),
             Mount("/", routes=[Route("/sse", endpoint=handle_sse)]),

@@ -3,7 +3,7 @@
   "name": "com.legis-link/legis-link",
   "title": "Legis-Link",
   "description": "Compliance answers for 10 construction trades in AU, UK, US, CA and EU: codes, licensing, RAMS.",
-  "version": "3.31.0",
+  "version": "3.38.0",
   "websiteUrl": "https://legis-link.com",
   "repository": {
     "url": "https://github.com/eutech-directory/legis-link-mcp",
